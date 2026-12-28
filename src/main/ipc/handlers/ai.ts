@@ -280,10 +280,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
-  // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
+  // ── Composer follow-up queue — main memory is the authority. ──
   'ai.followups.enqueue': async (input, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
-    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
+    return application.get('ComposerFollowupQueueService').enqueue(input)
   },
   'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.remove requires a managed window')
@@ -300,14 +300,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.followups.send': ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.send requires a managed window')
     return application.get('ComposerFollowupQueueService').send(topicId, id)
-  },
-  'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
-    if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
-    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
-  },
-  'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
-    if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
-    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
   },
 
   // ── Tool calls — deferred output lookup + approval decisions. ──

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/simplification/2026-12-28-queued-follow-up-edit-as-draft.md
+2026-12-28-queued-follow-up-edit-as-draft.md: b2755aca0d50271d34069c9c2250fab5e89f185f
+2026-12-28-queued-follow-up-edit-as-draft.zh.md: 184ed2cd0a75c730110a3e0edd3e23d305dc588d

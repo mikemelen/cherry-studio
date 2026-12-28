@@ -91,7 +91,7 @@ import {
   type ComposerSerializedDraft,
   type ComposerSerializedToken
 } from '../tokens'
-import { type FollowupEditLease, type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
+import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import {
   type ChatComposerControlsRenderer,
@@ -592,8 +592,6 @@ const ChatComposerInner = ({
   const [directSendingScopeKeys, setDirectSendingScopeKeys] = useState<string[]>([])
   const inFlightDirectSendScopeKeysRef = useRef(new Set<string>())
   const draftCacheScopeKeyRef = useLatest(draftCacheScopeKey)
-  const releaseFollowupEditRef = useRef<() => void>(() => {})
-  const consumeFollowupEditRef = useRef<() => void>(() => {})
   const [startingNewContextScopeKeys, setStartingNewContextScopeKeys] = useState<string[]>([])
   const isSending = sendingScopeKeys.includes(draftCacheScopeKey)
   const isDirectSending = directSendingScopeKeys.includes(draftCacheScopeKey)
@@ -642,7 +640,6 @@ const ChatComposerInner = ({
   const applyHistoryDraft = useCallback(
     (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
       skipDraftCacheWriteForHistoryPreviewRef.current = options.source === 'history'
-      releaseFollowupEditRef.current()
       actionsRef.current.replaceDraft(historyDraft)
       setText(historyDraft.text)
       setDraftTokens(historyDraft.tokens.length ? historyDraft.tokens : undefined)
@@ -1275,7 +1272,6 @@ const ChatComposerInner = ({
     activeDraftScopeKeyRef.current = nextScopeKey
     persistedOnceRef.current = false
 
-    releaseFollowupEditRef.current()
     resetHistoryIndex()
     inputHistoryToolsRef.current = null
     skipDraftCacheWriteForHistoryPreviewRef.current = false
@@ -1319,7 +1315,6 @@ const ChatComposerInner = ({
 
     if (!savedDraft) return
 
-    releaseFollowupEditRef.current()
     exitInputHistoryPreview()
     actionsRef.current.replaceDraft({ text: savedDraft.text, tokens: savedDraft.draftTokens })
     setText(savedDraft.text)
@@ -1357,7 +1352,6 @@ const ChatComposerInner = ({
   }, [editingMessageId])
 
   const restoreEditableMessageDraft = useEffectEvent((nextEditingMessage: NonNullable<typeof editingMessage>) => {
-    releaseFollowupEditRef.current()
     const editableDraft = createEditableMessageDraft(nextEditingMessage.parts, nextEditingMessage.message.id)
     const originalFilePartsByTokenId = new Map<string, ComposerFilePart>()
     const originalFileParts = nextEditingMessage.parts.filter(
@@ -1739,7 +1733,6 @@ const ChatComposerInner = ({
     topicId: streamScopeKey,
     enabled: !editingMessageForCurrentTopic,
     replaceDraft: (nextText) => {
-      releaseFollowupEditRef.current()
       actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
       handleTextChange(nextText)
       setFiles([])
@@ -1906,7 +1899,6 @@ const ChatComposerInner = ({
   }, [])
 
   const clearCurrentDraft = useCallback(() => {
-    consumeFollowupEditRef.current()
     actionsRef.current.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false })
     // Sync refs before clearPersistedDraftRevision notifies mounted draft-presence readers.
     textRef.current = ''
@@ -1952,24 +1944,9 @@ const ChatComposerInner = ({
     removeId: removeFollowup,
     reorder: reorderFollowups,
     editItem: editFollowup,
-    releaseEdit,
-    consumeEdit,
-    retainEdit: retainFollowupEdit,
-    getActiveEditLease: getActiveFollowupEditLease,
-    settleRetainedEdit: settleRetainedFollowupEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
-  } = useFollowupQueue({ scopeKey: streamScopeKey, isScopeActive: isActiveQueueScope })
-  releaseFollowupEditRef.current = releaseEdit
-  consumeFollowupEditRef.current = consumeEdit
-
-  const settleFailedRetainedEdit = useCallback(
-    (lease: FollowupEditLease | null) => {
-      if (!lease) return
-      settleRetainedFollowupEdit(lease, isActiveQueueScope(lease.scopeKey) ? 'restore' : 'release')
-    },
-    [isActiveQueueScope, settleRetainedFollowupEdit]
-  )
+  } = useFollowupQueue({ scopeKey: streamScopeKey })
 
   const queuedFollowupModelsDataEnabled = queuedFollowups.some(
     (item) => (item.payload.mentionedModels?.length ?? 0) > 0
@@ -2210,30 +2187,19 @@ const ChatComposerInner = ({
       const payload = buildQueuedPayload(draft)
       if (!payload) return
 
-      // Busy (streaming, not awaiting approval) → queue the follow-up instead of sending now. The
-      // dock lets the user steer/edit/remove it; the head auto-drains when the turn goes idle.
-      if (canSteer) {
-        const retainedEdit = retainFollowupEdit()
-        const queued = await enqueueFollowup(draft, payload, { retainedEdit })
-        if (queued) {
-          const ownsSubmittedDraft =
-            isActiveQueueScope(sendScopeKey) &&
-            !getActiveFollowupEditLease() &&
-            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
-          if (ownsSubmittedDraft) {
-            clearCurrentDraft()
-          }
-          if (ownsSubmittedDraft || !isActiveQueueScope(sendScopeKey)) {
-            clearPersistedDraftRevision(sendScopeKey, draft)
-          }
-        } else {
-          settleFailedRetainedEdit(retainedEdit)
+      const clearSubmittedDraft = () => {
+        if (isActiveQueueScope(sendScopeKey)) {
+          if (!isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)) return
+          clearCurrentDraft()
         }
+        clearPersistedDraftRevision(sendScopeKey, draft)
+      }
+
+      if (canSteer) {
+        if (await enqueueFollowup(draft, payload)) clearSubmittedDraft()
         return
       }
 
-      const retainedEdit = retainFollowupEdit()
-      let sent = false
       inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
       setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
       try {
@@ -2241,22 +2207,8 @@ const ChatComposerInner = ({
           await handleModelSelect(selectedModelForMissingAssistantDefault)
         }
 
-        sent = await sendQueuedPayload(payload, sendScopeKey)
-        if (sent) {
-          if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
-          const ownsSubmittedDraft =
-            isActiveQueueScope(sendScopeKey) &&
-            !getActiveFollowupEditLease() &&
-            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
-          if (ownsSubmittedDraft) {
-            clearCurrentDraft()
-          }
-          if (ownsSubmittedDraft || !isActiveQueueScope(sendScopeKey)) {
-            clearPersistedDraftRevision(sendScopeKey, draft)
-          }
-        }
+        if (await sendQueuedPayload(payload, sendScopeKey)) clearSubmittedDraft()
       } finally {
-        if (!sent) settleFailedRetainedEdit(retainedEdit)
         inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
         setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
       }
@@ -2271,7 +2223,6 @@ const ChatComposerInner = ({
       draftCacheScopeKey,
       editingMessageForCurrentTopic,
       enqueueFollowup,
-      getActiveFollowupEditLease,
       handleModelSelect,
       hasNonChatModel,
       isActiveQueueScope,
@@ -2285,9 +2236,6 @@ const ChatComposerInner = ({
       sendDisabled,
       selectAssistantMessage,
       sendQueuedPayload,
-      settleFailedRetainedEdit,
-      settleRetainedFollowupEdit,
-      retainFollowupEdit,
       staleEditingMessage,
       stopEditing,
       restoreSavedDraft,
@@ -2451,9 +2399,17 @@ const ChatComposerInner = ({
           void editFollowup(id, {
             editingMessage: Boolean(editingMessageForCurrentTopic),
             getDraft: () => actionsRef.current.getDraft(),
-            buildPayload: buildQueuedPayload,
             hasFiles: files.length > 0,
-            restore: restoreFollowupDraft
+            restore: restoreFollowupDraft,
+            restoreInactive: ({ draft, payload }) => {
+              writeChatDraftCache(draftCacheScopeKey, {
+                ...draft,
+                files: payload.attachments ?? [],
+                knowledgeBaseIds: getKnowledgeBaseIdsFromParts(payload.userMessageParts) ?? [],
+                mentionedModelIds: payload.mentionedModels ?? [],
+                modelMultiSelectMode: (payload.mentionedModels?.length ?? 0) > 1
+              })
+            }
           })
         }}
         onRemove={removeFollowup}

@@ -129,10 +129,18 @@ describe('ComposerFollowupQueueService', () => {
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
   }
 
-  it('dispatches the queued head on done without depending on the holding window', async () => {
-    const item = service.enqueue({ topicId, draft, payload: payload() })
+  it('drains only the remaining follow-up after the editing window closes', async () => {
+    const edited = service.enqueue({
+      topicId,
+      draft: { text: 'unsent original', tokens: [] },
+      payload: payload({ text: 'unsent original', userMessageParts: [{ type: 'text', text: 'unsent original' }] })
+    })
+    const remaining = service.enqueue({ topicId, draft, payload: payload() })
 
+    expect(service.remove(topicId, edited.id)).toBe(true)
+    windows.release('owner-window')
     windows.destroy('owner-window')
+    expect(dispatch).not.toHaveBeenCalled()
     completeTurn()
     await flush()
 
@@ -145,7 +153,9 @@ describe('ComposerFollowupQueueService', () => {
     })
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
     expect(service.hasQueuedItems(topicId)).toBe(false)
-    expect(item.id).toBeTruthy()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(cacheService.hasShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(edited.id))).toBe(false)
+    expect(cacheService.hasShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(remaining.id))).toBe(true)
   })
 
   it('lets composer follow-ups own the next turn and wakes deliveries once they no longer block', () => {
@@ -164,18 +174,14 @@ describe('ComposerFollowupQueueService', () => {
     expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
   })
 
-  it('resolves concurrent cross-window edit and remove operations in main memory', () => {
-    const item = service.enqueue({ topicId, draft, payload: payload() })
+  it('publishes removal to every window and refuses a second edit of the same item', () => {
+    const first = service.enqueue({ topicId, draft, payload: payload() })
+    const second = service.enqueue({ topicId, draft, payload: payload() })
 
-    expect(service.beginEdit(topicId, item.id, 'window-1')).toMatchObject({ id: item.id })
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0]).toMatchObject({
-      id: item.id,
-      editing: true
-    })
-    expect(service.beginEdit(topicId, item.id, 'window-2')).toBeNull()
-
-    expect(service.remove(topicId, item.id)).toBe(true)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+    expect(service.remove(topicId, first.id)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([second])
+    expect(service.remove(topicId, first.id)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([second])
   })
 
   it('retains the composer Default choice for editing but dispatches its captured effective effort', async () => {
@@ -184,11 +190,10 @@ describe('ComposerFollowupQueueService', () => {
       draft,
       payload: payload({ reasoningEffort: 'low', reasoningEffortSelection: 'default' })
     })
-    expect(service.beginEdit(topicId, item.id, 'window-1')?.payload).toMatchObject({
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0].payload).toMatchObject({
       reasoningEffort: 'low',
       reasoningEffortSelection: 'default'
     })
-    expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
     await expect(service.send(topicId, item.id)).resolves.toBe(true)
     const [, request] = dispatch.mock.calls[0]
     expect(request.reasoningEffort).toBe('low')
@@ -203,101 +208,6 @@ describe('ComposerFollowupQueueService', () => {
     const [, request] = dispatch.mock.calls[0]
     expect(request).toMatchObject({ trigger: 'submit-message', topicId })
     expect(request.followUp).toBeUndefined()
-  })
-
-  it.each(['close', 'release'] as const)(
-    'drains a completed turn when the edit hold is released by %s without another status change',
-    async (releaseMode) => {
-      const item = service.enqueue({ topicId, draft, payload: payload() })
-      expect(service.beginEdit(topicId, item.id, 'window-1')).toMatchObject({ id: item.id })
-
-      completeTurn()
-      await Promise.resolve()
-      expect(dispatch).not.toHaveBeenCalled()
-
-      if (releaseMode === 'close') windows.destroy('window-1')
-      else expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
-
-      await flush()
-      expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ topicId, trigger: 'submit-message' })
-    }
-  )
-
-  it('rejects an unknown consumed edit before subscribing a queue record', () => {
-    const subscriptions = statusListeners.size
-
-    expect(() =>
-      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: 'missing-edit' }, 'window-1')
-    ).toThrow('another window')
-
-    expect(statusListeners.size, 'validation must happen before creating the queue record').toBe(subscriptions)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
-  })
-
-  it('consumes a held edit on successful requeue and preserves it when ownership validation fails', () => {
-    const original = service.enqueue({ topicId, draft, payload: payload() })
-    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
-
-    expect(() =>
-      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: original.id }, 'window-2')
-    ).toThrow('another window')
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0]).toMatchObject({
-      id: original.id,
-      editing: true
-    })
-
-    const revision = service.enqueue(
-      {
-        topicId,
-        draft: { text: 'revision', tokens: [] },
-        payload: payload({ text: 'revision' }),
-        consumeEditId: original.id
-      },
-      'window-1'
-    )
-    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
-    expect(snapshot?.items.map((item) => item.id)).toEqual([revision.id])
-    expect(snapshot?.items[0]).not.toHaveProperty('editing')
-  })
-
-  it('consumes a held edit only when releaseEdit is marked consume', () => {
-    const original = service.enqueue({ topicId, draft, payload: payload() })
-    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
-
-    expect(service.releaseEdit(topicId, original.id, 'window-1', { consume: true })).toBe(true)
-    expect(service.hasQueuedItems(topicId)).toBe(false)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
-  })
-
-  it('preserves a held edit when releaseEdit is not marked consume', () => {
-    const original = service.enqueue({ topicId, draft, payload: payload() })
-    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
-
-    expect(service.releaseEdit(topicId, original.id, 'window-1')).toBe(true)
-
-    const items = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items
-    expect(items).toEqual([expect.objectContaining({ id: original.id })])
-    expect(items?.[0]).not.toHaveProperty('editing')
-  })
-
-  it('rejects a cross-window incoming edit before changing or unlocking the outgoing item', () => {
-    const a = service.enqueue({ topicId, draft: { text: 'A', tokens: [] }, payload: payload({ text: 'A' }) })
-    const b = service.enqueue({ topicId, draft: { text: 'B', tokens: [] }, payload: payload({ text: 'B' }) })
-    expect(service.beginEdit(topicId, a.id, 'window-1')).toMatchObject({ id: a.id })
-    expect(service.beginEdit(topicId, b.id, 'window-2')).toMatchObject({ id: b.id })
-
-    const outgoing = {
-      id: a.id,
-      draft: { text: 'A edited', tokens: [] },
-      payload: payload({ text: 'A edited' })
-    }
-    expect(service.beginEdit(topicId, b.id, 'window-1', outgoing)).toBeNull()
-
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([
-      expect.objectContaining({ id: a.id, editing: true, draft: expect.objectContaining({ text: 'A' }) }),
-      expect.objectContaining({ id: b.id, editing: true, draft: expect.objectContaining({ text: 'B' }) })
-    ])
   })
 
   it('publishes an acceptance acknowledgement keyed to the dispatched queue item', async () => {

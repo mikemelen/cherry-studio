@@ -14,7 +14,6 @@ import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMess
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
-import type { WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
 
@@ -35,30 +34,18 @@ const backgroundListener: StreamListener = {
   isAlive: () => false
 }
 
-interface EditingFollowup {
-  windowId: WindowId
-}
-
 interface QueueRecord {
   topicId: string
   statusTopicId: string
   items: ComposerFollowupQueueItem[]
   paused: boolean
   sendingIds: Set<string>
-  editors: Map<string, EditingFollowup>
   unsubscribeStatus?: () => void
 }
 
 interface EnqueueInput {
   topicId: string
   statusTopicId?: string
-  draft: ComposerFollowupDraft
-  payload: ComposerQueuedMessagePayload
-  consumeEditId?: string
-}
-
-interface EditOutgoingInput {
-  id: string
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
 }
@@ -95,35 +82,13 @@ function bytes(data: unknown): Uint8Array | undefined {
 
 @Injectable('ComposerFollowupQueueService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['AiStreamManager', 'FileManager', 'WindowManager'])
+@DependsOn(['AiStreamManager', 'FileManager'])
 export class ComposerFollowupQueueService extends BaseService {
   private readonly queues = new Map<string, QueueRecord>()
   private readonly _onSessionChanged = new Emitter<string>()
 
   /** Fired whenever an agent session's composer follow-up queue changes membership. */
   public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
-
-  protected onInit(): void {
-    const windows = application.get('WindowManager')
-    const restoreWindowEdits = (windowId: WindowId) => {
-      const releasedTopicIds: string[] = []
-      for (const record of this.queues.values()) {
-        let changed = false
-        for (const [id, edit] of [...record.editors]) {
-          if (edit.windowId !== windowId) continue
-          record.editors.delete(id)
-          changed = true
-        }
-        if (changed) {
-          this.publish(record)
-          releasedTopicIds.push(record.topicId)
-        }
-      }
-      for (const topicId of releasedTopicIds) void this.maybeDrain(topicId)
-    }
-    this.registerDisposable(windows.onWindowDestroyed((window) => restoreWindowEdits(window.id)))
-    this.registerDisposable(windows.onWindowReleasedToPool((window) => restoreWindowEdits(window.id)))
-  }
 
   private statusKey(topicId: string) {
     return `topic.stream.statuses.${topicId}` as const
@@ -137,8 +102,7 @@ export class ComposerFollowupQueueService extends BaseService {
       statusTopicId,
       items: [],
       paused: false,
-      sendingIds: new Set(),
-      editors: new Map()
+      sendingIds: new Set()
     }
     const cache = application.get('CacheService')
     record.unsubscribeStatus = cache.subscribeSharedChange(this.statusKey(statusTopicId), () => {
@@ -155,7 +119,7 @@ export class ComposerFollowupQueueService extends BaseService {
   private publish(record: QueueRecord): void {
     const cache = application.get('CacheService')
     const key = COMPOSER_FOLLOWUPS_CACHE_KEY(record.topicId)
-    if (!record.items.length && !record.editors.size && !record.sendingIds.size) {
+    if (!record.items.length && !record.sendingIds.size) {
       cache.deleteShared(key)
       record.unsubscribeStatus?.()
       this.queues.delete(record.topicId)
@@ -165,8 +129,7 @@ export class ComposerFollowupQueueService extends BaseService {
     const snapshot: ComposerFollowupQueueSnapshot = {
       items: record.items.map((item) => ({
         ...cloneItem(item),
-        ...(record.sendingIds.has(item.id) ? { sending: true as const } : {}),
-        ...(record.editors.has(item.id) ? { editing: true as const } : {})
+        ...(record.sendingIds.has(item.id) ? { sending: true as const } : {})
       })),
       paused: record.paused
     }
@@ -199,25 +162,14 @@ export class ComposerFollowupQueueService extends BaseService {
     application.getExisting('AgentSessionDeliveryService')?.kick(extractAgentSessionId(topicId))
   }
 
-  enqueue(input: EnqueueInput, windowId?: WindowId): ComposerFollowupQueueItem {
-    const existingRecord = this.existingRecord(input.topicId)
-    if (input.consumeEditId) {
-      const edit = existingRecord?.editors.get(input.consumeEditId)
-      if (!edit || edit.windowId !== windowId)
-        throw new Error('Cannot consume a follow-up edit owned by another window')
-    }
-    const record = existingRecord ?? this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
+  enqueue(input: EnqueueInput): ComposerFollowupQueueItem {
+    const record = this.recordFor(input.topicId, input.statusTopicId)
     const item: ComposerFollowupQueueItem = {
       id: randomUUID(),
       draft: input.draft,
       payload: input.payload
     }
     record.items.push(item)
-    if (input.consumeEditId) {
-      const consumedIndex = record.items.findIndex((candidate) => candidate.id === input.consumeEditId)
-      if (consumedIndex !== -1) record.items.splice(consumedIndex, 1)
-      record.editors.delete(input.consumeEditId)
-    }
     this.publish(record)
     void this.maybeDrain(record.topicId)
     return cloneItem(item)
@@ -229,7 +181,6 @@ export class ComposerFollowupQueueService extends BaseService {
     const index = record.items.findIndex((item) => item.id === id)
     if (index === -1) return false
     record.items.splice(index, 1)
-    record.editors.delete(id)
     this.publish(record)
     return true
   }
@@ -257,45 +208,6 @@ export class ComposerFollowupQueueService extends BaseService {
     return true
   }
 
-  beginEdit(topicId: string, id: string, windowId: WindowId, outgoing?: EditOutgoingInput) {
-    const record = this.existingRecord(topicId)
-    if (!record) return null
-
-    const item = record.items.find((candidate) => candidate.id === id)
-    if (!item || record.sendingIds.has(id) || record.editors.has(id)) return null
-
-    if (outgoing) {
-      const outgoingEdit = record.editors.get(outgoing.id)
-      if (!outgoingEdit || outgoingEdit.windowId !== windowId) return null
-      const outgoingIndex = record.items.findIndex((candidate) => candidate.id === outgoing.id)
-      if (outgoingIndex === -1) return null
-      record.items[outgoingIndex] = {
-        id: outgoing.id,
-        draft: outgoing.draft,
-        payload: outgoing.payload
-      }
-      record.editors.delete(outgoing.id)
-    }
-
-    record.editors.set(id, { windowId })
-    this.publish(record)
-    return cloneItem(item)
-  }
-
-  releaseEdit(topicId: string, id: string, windowId: WindowId, options: { consume?: boolean } = {}): boolean {
-    const record = this.existingRecord(topicId)
-    const edit = record?.editors.get(id)
-    if (!record || !edit || edit.windowId !== windowId) return false
-    if (options.consume) {
-      const index = record.items.findIndex((candidate) => candidate.id === id)
-      if (index !== -1) record.items.splice(index, 1)
-    }
-    record.editors.delete(id)
-    this.publish(record)
-    void this.maybeDrain(topicId)
-    return true
-  }
-
   hasQueuedItems(topicId: string): boolean {
     const record = this.existingRecord(topicId)
     return !!record && record.items.length > 0
@@ -317,7 +229,7 @@ export class ComposerFollowupQueueService extends BaseService {
   async send(topicId: string, id: string): Promise<boolean> {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
-    if (!record || !item || record.sendingIds.has(id) || record.editors.has(id)) return false
+    if (!record || !item || record.sendingIds.has(id)) return false
 
     record.sendingIds.add(id)
     this.publish(record)
@@ -346,7 +258,7 @@ export class ComposerFollowupQueueService extends BaseService {
     if (!record || record.paused || record.sendingIds.size > 0) return
     const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
     if (status?.status !== 'done' || status.lastCompletedAt == null) return
-    const head = record.items.find((item) => !record.editors.has(item.id))
+    const head = record.items[0]
     if (!head) return
     await this.send(topicId, head.id)
   }
