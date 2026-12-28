@@ -7,6 +7,7 @@ import {
   type BuiltinPluginToolPreference
 } from '@shared/ai/builtinPluginTools'
 import type { ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
+import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentType } from '@shared/data/types/agent'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
@@ -31,7 +32,9 @@ export function getAgentBuiltinTools(agentType: AgentType, hasKnowledgeScope: bo
   const native: AgentBuiltinToolRow[] = getAgentNativeTools(agentType, platform)
   if (!caps.mcp && !caps.knowledgeBases) return native
 
-  const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.map((group) => ({ ...group }))
+  const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.filter(
+    (group) => agentType !== 'local' || group.id !== COMPUTER_USE_TOOL_GROUP
+  ).map((group) => ({ ...group }))
   const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter(
     (entry) => entry.exposure === 'user' && (hasKnowledgeScope || !entry.requiresKnowledgeScope)
   ).map((entry) => ({

@@ -14,6 +14,7 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
+import { getLocalAgentPreset } from '@shared/ai/localAgent'
 import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
@@ -292,6 +293,9 @@ export function ResourceCreateResultView({
   const { t } = useTranslation()
   const { values, generated } = created
   const isAgent = kind === 'agent'
+  const isLocalAgent = isAgent && values.agentType === 'local'
+  const localRuntimeLabel =
+    getLocalAgentPreset(values.localRuntime?.presetId)?.name ?? values.localRuntime?.presetId ?? t('local_agents.badge')
   const { model } = useModelById(values.modelId)
   const { skills } = useInstalledSkills(undefined, { enabled: isAgent })
   const { bases } = useKnowledgeBases()
@@ -332,8 +336,12 @@ export function ResourceCreateResultView({
         />
         <div className="rounded-xl border border-border-subtle px-3.5 py-1.5">
           <SummaryRow label={t('library.config.prompt.label')}>{promptState}</SummaryRow>
-          <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
-          {isAgent && permissionCard ? (
+          {isLocalAgent ? (
+            <SummaryRow label={t('library.config.dialogs.create.runtime.label')}>{localRuntimeLabel}</SummaryRow>
+          ) : (
+            <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
+          )}
+          {!isLocalAgent && isAgent && permissionCard ? (
             <SummaryRow label={t('library.config.agent.section.permission.title')}>
               {t(permissionCard.titleKey, permissionCard.titleFallback)}
             </SummaryRow>
