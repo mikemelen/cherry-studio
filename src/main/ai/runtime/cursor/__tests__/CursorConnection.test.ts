@@ -12,6 +12,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentCapabilityLeases } from '../../../mcp/localAgentCapabilityBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import { runtimeDriverRegistry } from '../../registry'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
@@ -20,6 +21,7 @@ import { listCursorSkillCommands } from '../cursorSkillCommands'
 
 vi.mock('../../../agentSession/localContext', () => ({
   localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
+  computeLocalAgentProfileSignature: () => '',
   bindLocalContext: (id: string, nativeThreadId: string) => ({
     id,
     runtimeKind: 'local',
@@ -36,6 +38,10 @@ vi.mock(import('@cherrystudio/agent-runtime-cursor'), async (importOriginal) => 
 
 vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
   acquireLocalAgentBrowserLease: vi.fn()
+}))
+
+vi.mock('../../../mcp/localAgentCapabilityBridge', () => ({
+  acquireLocalAgentCapabilityLeases: vi.fn(async () => ({ leases: [], dispose: async () => {} }))
 }))
 
 function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
@@ -281,5 +287,63 @@ describe('CursorConnection', () => {
       { model: 'claude-sonnet-4-6', agentId: undefined },
       { model: 'claude-sonnet-4-6', agentId: 'cursor-agent-1' }
     ])
+  })
+
+  it('forwards custom MCP leases and prepends fallback instructions only on turn 1 when not resuming', async () => {
+    const dispose = vi.fn(async () => {})
+    vi.mocked(acquireLocalAgentCapabilityLeases).mockResolvedValue({
+      leases: [
+        {
+          name: 'cherry_skills',
+          url: 'http://127.0.0.1:4321/skills',
+          token: 'tok-skills',
+          headers: { authorization: 'Bearer tok-skills' },
+          dispose
+        }
+      ],
+      dispose
+    })
+    vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
+    const sentTexts: string[] = []
+    const agent: SDKAgent = { agentId: 'cursor-custom-1', close: vi.fn(), send: vi.fn() } as unknown as SDKAgent
+    vi.mocked(openCursorSession).mockResolvedValue({
+      agent,
+      effort: undefined,
+      lease: leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
+    })
+    vi.mocked(sendCursorTurn).mockImplementation(async (_agent, { text }) => {
+      sentTexts.push(text)
+      return { status: 'completed', wait: async () => ({ status: 'completed' }) } as unknown as Run
+    })
+
+    const launch = localLaunch({ presetId: 'cursor', enabled: true, args: [], env: {} })
+    const fresh = new CursorConnection('session-fresh', 'agent-custom', launch.config, launch.target, false, {
+      systemPrompt: 'Be concise.'
+    })
+    await fresh.start('/tmp/cursor-workspace')
+    expect(vi.mocked(openCursorSession).mock.lastCall?.[0]).toMatchObject({
+      mcpServers: {
+        cherry_skills: {
+          type: 'http',
+          url: 'http://127.0.0.1:4321/skills',
+          headers: { authorization: 'Bearer tok-skills' }
+        }
+      }
+    })
+    await fresh.send(userInput('t1', 'First turn'))
+    await fresh.send(userInput('t2', 'Second turn'))
+    await fresh.close()
+
+    expect(sentTexts).toEqual(['<agent_instructions>\nBe concise.\n</agent_instructions>\n\nFirst turn', 'Second turn'])
+
+    sentTexts.length = 0
+    const resumed = new CursorConnection('session-resumed', 'agent-custom', launch.config, launch.target, false, {
+      systemPrompt: 'Be concise.'
+    })
+    await resumed.start('/tmp/cursor-workspace', 'cursor-custom-1')
+    await resumed.send(userInput('t3', 'Resumed turn'))
+    await resumed.close()
+
+    expect(sentTexts).toEqual(['Resumed turn'])
   })
 })

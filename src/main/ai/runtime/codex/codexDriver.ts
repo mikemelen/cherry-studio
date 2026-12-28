@@ -14,7 +14,12 @@ export const commands = async () => (await import('@cherrystudio/agent-runtime-c
 
 export async function connect(input: LocalRuntimeConnectInput, config: LocalAgentRuntime, cwd: string) {
   const { CodexSessionHost } = await import('./CodexSessionHost')
-  const host = new CodexSessionHost(input.sessionId, input.agentId, config, input.localTarget, input.headless)
+  const host = new CodexSessionHost(input.sessionId, input.agentId, config, input.localTarget, input.headless, {
+    systemPrompt: input.systemPrompt,
+    attachedSkills: input.attachedSkills,
+    localSkillMount: input.localSkillMount,
+    useSkillBridge: input.useSkillBridge
+  })
   const restore = input.resumeToken
     ? {
         threadId: input.resumeToken,

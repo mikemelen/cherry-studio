@@ -214,18 +214,20 @@ export class CodexSession {
       cwd: options.cwd,
       headless: options.headless,
       mcp: options.mcp,
+      mcps: options.mcps,
       connect: (args, handlers) => host.connect(args, handlers)
     }).open(options, host)
   }
 
   /** Scope a pool to one installation, environment, workspace and MCP configuration. */
   static createPool(
-    config: Pick<SessionOptions, 'cwd' | 'headless' | 'mcp'> &
+    config: Pick<SessionOptions, 'cwd' | 'headless' | 'mcp' | 'mcps'> &
       Pick<SessionHost, 'connect'> & { placement?: PlacementRequest }
   ) {
     const { cwd, headless } = config
     const mcp = config.mcp && { ...config.mcp, approvedTools: [...config.mcp.approvedTools] }
-    const fixed = { cwd, headless, mcp }
+    const mcps = config.mcps?.map((entry) => ({ ...entry, approvedTools: [...entry.approvedTools] }))
+    const fixed = { cwd, headless, mcp, mcps }
     const shared = config.placement === 'shared'
     function start() {
       const sessions = new Set<CodexSession>()
@@ -286,7 +288,7 @@ export class CodexSession {
         try {
           signal.throwIfAborted()
           const client = await Promise.race([server.ready, cancelled.promise])
-          if (options.threadMcp) lease.resource.hasThreadMcp = true
+          if (options.threadMcp || options.threadMcps?.length) lease.resource.hasThreadMcp = true
           const scope = { ...options, ...fixed, signal, checkLoadedThread: shared && lease.resource.hasThreadMcp }
           function assertAvailable(id: string) {
             const current = owner(id)
@@ -611,7 +613,13 @@ export class CodexSession {
           item.status === 'failed' ||
           item.status === 'declined' ||
           (item.type === 'dynamicToolCall' && item.success === false)
-        const mcp = this.options.threadMcp ?? this.options.mcp
+        const allMcps = [
+          ...(this.options.threadMcp ? [this.options.threadMcp] : []),
+          ...(this.options.threadMcps ?? []),
+          ...(this.options.mcp ? [this.options.mcp] : []),
+          ...(this.options.mcps ?? [])
+        ]
+        const mcp = item.type === 'mcpToolCall' ? allMcps.find((entry) => entry.name === item.server) : undefined
         if (
           mcp &&
           item.type === 'mcpToolCall' &&

@@ -9,6 +9,7 @@ import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -831,6 +832,20 @@ export class AgentSessionRuntimeService extends BaseService {
         void this.handleAgentUpdated(agentId, updates, agent).catch((error) => {
           logger.warn('Failed to apply live agent policy update', { agentId, error })
         })
+      })
+    )
+    this.registerDisposable(
+      agentGlobalSkillService.onGlobalEnabledChanged(() => {
+        const cache = application.get('CacheService')
+        for (const entry of this.entries.values()) {
+          if (entry.agentType !== 'local') continue
+          const agent = agentService.getAgent(entry.agentId)
+          if (agent?.type !== 'local') continue
+          cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+          void this.reconcileEntryConnection(entry, agent).catch((error) =>
+            logger.warn('Global skill toggle reconcile failed', { sessionId: entry.sessionId, error })
+          )
+        }
       })
     )
     this.registerDisposable(
@@ -1935,9 +1950,16 @@ export class AgentSessionRuntimeService extends BaseService {
    */
   private async handleAgentUpdated(agentId: string, updates: UpdateAgentDto, agent: AgentEntity): Promise<void> {
     const modelEdited = Object.prototype.hasOwnProperty.call(updates, 'model')
+    const localProfileChanged =
+      agent.type === 'local' &&
+      (Object.prototype.hasOwnProperty.call(updates, 'skillUpdates') ||
+        Object.prototype.hasOwnProperty.call(updates, 'mcps') ||
+        Object.prototype.hasOwnProperty.call(updates, 'instructions'))
+    const cache = localProfileChanged ? application.get('CacheService') : undefined
     const reconciles: Promise<void>[] = []
     for (const entry of this.entries.values()) {
       if (entry.agentId !== agentId) continue
+      if (cache) cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
 
       // A cleared model (`PATCH { model: null }`) is unroutable only when no
       // session override remains — a session with its own model stays routable.

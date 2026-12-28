@@ -33,7 +33,10 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
       () =>
         live.start(cwd, input.resumeToken, bypass, input.localPermissionMode, {
           systemPrompt: input.systemPrompt,
-          additionalDirectories: input.additionalDirectories
+          allowSystemPromptFallback: input.allowSystemPromptFallback,
+          additionalDirectories: input.additionalDirectories,
+          attachedSkills: input.attachedSkills,
+          useSkillBridge: input.useSkillBridge
         }),
       async () => {
         await live.close()

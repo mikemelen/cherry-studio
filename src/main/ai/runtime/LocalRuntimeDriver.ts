@@ -1,6 +1,10 @@
-import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
+import { application } from '@application'
+import type { RuntimeAccountAccess, RuntimeAccountResult, RuntimeSkillCommand } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
+import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
+import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import type { CodeCliService } from '@main/services/cliHost'
 import {
   authenticateViaCli,
@@ -21,6 +25,7 @@ import {
   type LocalAgentRuntime,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
@@ -30,6 +35,12 @@ import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
 import type { CliLaunchPolicy } from './cli/cliProgram'
 import { enrichLocalAgentModels } from './localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from './LocalAgentSessionRestoreError'
+import {
+  buildLocalAgentSkillPromptAppendix,
+  listCustomLocalAgentSkillCommands,
+  prepareLocalAgentSkillMount,
+  resolveCustomLocalAgentSkills
+} from './localAgentSkillMount'
 import type {
   AgentRuntimeConnectInput,
   AgentSessionRuntimeDriver,
@@ -90,6 +101,36 @@ export function buildLocalIdleSessionView(
   return idleSessionViewBuilders[getLocalAgentProtocol(config.presetId)](config, context)
 }
 
+const localPromptBuilder = new PromptBuilder()
+
+async function buildLocalMemorySection(agent: AgentEntity): Promise<string | undefined> {
+  let dataRoot: string
+  try {
+    dataRoot = application.getPath('feature.agents.data')
+  } catch {
+    return undefined
+  }
+  try {
+    const agentDataPath = agentDataDirectoryPath(dataRoot, agent.id)
+    const memories = await localPromptBuilder.buildMemoriesContext(agentDataPath)
+    if (memories.resources.length === 0) return undefined
+    const memoryDisabled = isAgentMcpToolDisabled(
+      buildRawMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, 'memory'),
+      agent.disabledTools ?? []
+    )
+    const hasPersonaFiles = memories.resources.some(
+      (resource) => resource.name.toLowerCase() === 'soul.md' || resource.name.toLowerCase() === 'user.md'
+    )
+    if (memoryDisabled && !hasPersonaFiles) return undefined
+    const text = memoryDisabled
+      ? memories.text.replace(/<facts>[\s\S]*?<\/facts>/, '<facts>\n\n</facts>')
+      : memories.text
+    return `<agent_identity>\n${text}\n</agent_identity>`
+  } catch {
+    return undefined
+  }
+}
+
 const localRuntimeAdapters: Record<LocalAgentProtocol, () => Promise<LocalRuntimeAdapter>> = {
   acp: () => import('./acp/acpDriver'),
   claude: () => import('./claudeCode').then(({ loadLocalClaudeDriver }) => loadLocalClaudeDriver()),
@@ -102,7 +143,26 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const launch = resolveLocalLaunch(context.session.id, context.agent.id, context.branchHead)
     if (!launch?.config.enabled) return {}
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(launch.config.presetId)]()
-    return adapter.commands?.(context) ?? {}
+    const base = (await adapter.commands?.(context)) ?? {}
+    if (context.agent.type !== 'local') return base
+    const baseListOffline = base.listOffline
+    return {
+      ...base,
+      async listOffline() {
+        const [nativeOffline, attachedOffline] = await Promise.all([
+          baseListOffline ? baseListOffline() : Promise.resolve([]),
+          listCustomLocalAgentSkillCommands(context.agent.id)
+        ])
+        const seen = new Set<string>()
+        const merged: RuntimeSkillCommand[] = []
+        for (const cmd of [...attachedOffline, ...nativeOffline]) {
+          if (seen.has(cmd.name)) continue
+          seen.add(cmd.name)
+          merged.push(cmd)
+        }
+        return merged
+      }
+    }
   }
 
   getExecutionId(agent: AgentEntity): `runtime:${string}` | undefined {
@@ -173,7 +233,32 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const resolvedInstructions = agent?.instructions?.trim()
       ? await replacePromptVariables(agent.instructions, promptModelName)
       : undefined
-    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
+    let instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
+    const attachedSkills = agent?.type === 'local' ? await resolveCustomLocalAgentSkills(agent.id) : []
+    const localSkillMount =
+      agent?.type === 'local'
+        ? await prepareLocalAgentSkillMount({
+            agentId: agent.id,
+            presetId: config.presetId,
+            baseEnv: { ...process.env, ...config.env },
+            skills: attachedSkills
+          })
+        : undefined
+    const memorySection = agent ? await buildLocalMemorySection(agent) : undefined
+    if (memorySection) {
+      instructions = instructions ? `${instructions}\n\n${memorySection}` : memorySection
+    }
+    const useSkillBridge = attachedSkills.length > 0 && localSkillMount?.mode === 'fallback'
+    if (useSkillBridge) {
+      const appendix = buildLocalAgentSkillPromptAppendix(attachedSkills)
+      instructions = instructions ? `${instructions}\n\n${appendix}` : appendix
+    }
+    const replyLanguage =
+      agent && application.getExisting('PreferenceService') ? getEffectiveAgentLanguage(agent) : null
+    if (replyLanguage) {
+      const languageInstruction = `By default, respond in ${replyLanguage}. If the Agent System Prompt, Workspace Instructions, or Agent Persona (SOUL.md) specifies a different language, follow that instruction instead.`
+      instructions = instructions ? `${instructions}\n\n${languageInstruction}` : languageInstruction
+    }
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
@@ -181,7 +266,10 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         {
           ...input,
           localTarget,
-          ...(instructions ? { systemPrompt: instructions } : {}),
+          ...(instructions ? { systemPrompt: instructions, allowSystemPromptFallback: true } : {}),
+          ...(attachedSkills.length > 0 ? { attachedSkills } : {}),
+          ...(localSkillMount ? { localSkillMount } : {}),
+          ...(useSkillBridge ? { useSkillBridge } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },

@@ -26,6 +26,7 @@ import { AsyncEventQueue } from '@shared/utils/async'
 
 import {
   bindLocalContext,
+  computeLocalAgentProfileSignature,
   localBindingMatches,
   localContext,
   type LocalLaunchTarget
@@ -77,6 +78,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   protected closed = false
   private authFailed = false
   private readonly accountGeneration: number
+  private readonly profileSignature: string
   private closing?: Promise<void>
   private completeTurn?: () => void
   private turnDone: Promise<void> = Promise.resolve()
@@ -100,6 +102,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   ) {
     if (target.kind === 'resume') this.context = target.context
     this.accountGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(config) ?? 0
+    this.profileSignature = computeLocalAgentProfileSignature(agentId)
   }
 
   abstract send(input: AgentRuntimeUserInput): Promise<void>
@@ -143,6 +146,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     if (this.closed || this.authFailed) return 'rebuild'
     const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
     if (currentGeneration !== this.accountGeneration) return 'rebuild'
+    if (computeLocalAgentProfileSignature(this.agentId) !== this.profileSignature) return 'rebuild'
     return localBindingMatches(
       this.target,
       current,

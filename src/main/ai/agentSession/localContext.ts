@@ -1,12 +1,19 @@
+import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
+import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
   getLocalAgentModelSelection,
@@ -106,12 +113,18 @@ export function resolveLocalLaunch(
             supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
           })
         }
+  const agent = agentService.getAgent(agentId)
+  const resolvedCredentials = resolveLocalAgentCredentials(provider)
   return {
     target,
     hasVisibleHistory: transition?.hasVisibleHistory ?? false,
     latestContext: transition?.latestContext,
     config: {
-      ...resolveLocalAgentCredentials(provider),
+      ...resolvedCredentials,
+      env: {
+        ...resolvedCredentials.env,
+        ...agent?.configuration?.env_vars
+      },
       ...localAgentModelConfig(model),
       enabled: binding.enabled,
       browserControl: binding.browserControl,
@@ -122,6 +135,60 @@ export function resolveLocalLaunch(
 
 export function resolveLocalSessionBinding(sessionId: string, agentId: string, head?: string) {
   return resolveLocalLaunch(sessionId, agentId, head)?.config
+}
+
+const LOCAL_PROFILE_MEMORY_FILES = ['SOUL.md', 'USER.md', path.join('memory', 'FACT.md')] as const
+
+function readMemoryRevisions(agentId: string): Record<string, string> {
+  const revisions: Record<string, string> = {}
+  let dataRoot: string
+  try {
+    dataRoot = application.getPath('feature.agents.data')
+  } catch {
+    return revisions
+  }
+  const agentDir = agentDataDirectoryPath(dataRoot, agentId)
+  for (const relativePath of LOCAL_PROFILE_MEMORY_FILES) {
+    try {
+      const stat = statSync(path.join(agentDir, relativePath))
+      if (stat.isFile()) revisions[relativePath] = `${stat.size}:${stat.mtimeMs}`
+    } catch {
+      // Missing or unreadable memory file simply contributes no revision.
+    }
+  }
+  return revisions
+}
+
+export function computeLocalAgentProfileSignature(agentId: string): string {
+  const agent = agentService.getAgent(agentId)
+  if (agent?.type !== 'local') return ''
+  const skills = agentGlobalSkillService
+    .list({ agentId })
+    .filter((skill) => skill.isEnabled)
+    .map((skill) => skill.id)
+    .sort()
+  const mcps = [...(agent.mcps ?? [])].sort()
+  const knowledgeBaseIds = [...(agent.knowledgeBaseIds ?? [])].sort()
+  const disabledTools = [...(agent.disabledTools ?? [])].sort()
+  const envVars = agent.configuration?.env_vars ?? {}
+  const language = application.getExisting('PreferenceService')
+    ? getEffectiveAgentLanguage(agent)
+    : (agent.configuration?.language ?? null)
+  const memoryRevisions = readMemoryRevisions(agentId)
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        instructions: agent.instructions ?? '',
+        mcps,
+        skills,
+        knowledgeBaseIds,
+        disabledTools,
+        envVars,
+        language,
+        memoryRevisions
+      })
+    )
+    .digest('base64url')
 }
 
 export function localBindingMatches(
