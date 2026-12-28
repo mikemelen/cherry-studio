@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime
 
+## 0.3.1
+
+### Patch Changes
+
+- [#30554](https://github.com/CherryHQ/cherry-studio/pull/30554) [`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088) Thanks [@1lck](https://github.com/1lck)! - Keep Unicode characters intact when trimming CLI login output to the 4,000-code-unit tail window.
+
 ## 0.3.0
 
 ### Minor Changes

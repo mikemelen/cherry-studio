@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-amp-acp
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [[`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088)]:
+  - @cherrystudio/agent-runtime@0.3.1
+
 ## 0.1.4
 
 ### Patch Changes

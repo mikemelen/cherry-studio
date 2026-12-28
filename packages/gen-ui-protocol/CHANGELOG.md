@@ -1,5 +1,11 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.5.0
+
+### Minor Changes
+
+- [#30392](https://github.com/CherryHQ/cherry-studio/pull/30392) [`0740e27`](https://github.com/CherryHQ/cherry-studio/commit/0740e2795585145f317a44e9256a0f352cdf6a6e) Thanks [@DeJeune](https://github.com/DeJeune)! - Compose rich list items, buttons and table rows with child references. Preview long lists and expand them locally. Add local filtering, typed sorting, column sizing and host-bound buttons while retaining scalar collections and chat messages.
+
 ## 0.4.0
 
 ### Minor Changes
