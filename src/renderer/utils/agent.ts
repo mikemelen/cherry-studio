@@ -44,7 +44,11 @@ export function getAgentDescriptionForDisplay(
 ): string {
   if (agent.localRuntime) {
     const preset = LOCAL_AGENT_PRESETS.find((p) => p.id === agent.localRuntime?.presetId)
-    return `${t('local_agents.badge')} · ${preset?.name ?? 'ACP'}`
+    const runtimeName = preset?.name ?? 'ACP'
+    if (agent.configuration?.local_profile && agent.description) {
+      return `${runtimeName} · ${agent.description}`
+    }
+    return `${t('local_agents.badge')} · ${runtimeName}`
   }
   if (agent.description) return agent.description
   // Builtin contract: an empty DB description means the bundle/UI owns the localized

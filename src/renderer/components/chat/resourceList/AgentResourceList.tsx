@@ -306,7 +306,7 @@ export function AgentResourceList({
           icon: <SidebarShortcutIcon size={14} pinned={sidebarPinned} />,
           order: 22
         }),
-        ...(owner?.localRuntime
+        ...(owner?.localRuntime && !owner.configuration?.local_profile
           ? []
           : [
               buildResolvedIconTypeMenuAction(

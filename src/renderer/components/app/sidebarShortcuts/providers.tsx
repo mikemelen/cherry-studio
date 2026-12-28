@@ -230,10 +230,11 @@ const agentProvider: SidebarShortcutProvider = {
       (agent) => agent.id,
       (agent) => ({
         label: agent.name,
-        renderIcon: agent.localRuntime
-          ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
-          : ({ slotSize }) =>
-              renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
+        renderIcon:
+          agent.localRuntime && !agent.configuration?.local_profile
+            ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
+            : ({ slotSize }) =>
+                renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
       })
     )
   },

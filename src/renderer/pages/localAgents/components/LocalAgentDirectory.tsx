@@ -65,6 +65,7 @@ import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversation
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import {
   getLocalAgentCliToolId,
   getLocalAgentProtocol,
@@ -275,7 +276,7 @@ export function LocalAgentDirectory({
   const localAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
-  ].filter((a) => a.type === 'local')
+  ].filter((a) => isBaseLocalAgent(a))
   const getPriority = (entry: { id: string; agent?: AgentEntity; preset?: LocalAgentPreset }) =>
     !entry.agent?.deletedAt && entry.agent?.localRuntime?.enabled
       ? 2

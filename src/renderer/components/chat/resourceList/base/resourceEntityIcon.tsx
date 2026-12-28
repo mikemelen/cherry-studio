@@ -96,7 +96,7 @@ export function supportsAgentAvatarState(
   agent: AgentEntityIconAgent,
   fallbackModelId?: string | null
 ) {
-  if (iconType === 'none' || !agent || agent.localRuntime) return false
+  if (iconType === 'none' || !agent || (agent.localRuntime && !agent.configuration?.local_profile)) return false
 
   const modelAvatarModel = buildModelAvatarModel(agent.model ?? fallbackModelId, agent.modelName)
   if (iconType === 'model' && modelAvatarModel) return false
@@ -118,7 +118,8 @@ export function renderAgentEntityIcon(
 ) {
   if (iconType === 'none') return undefined
 
-  if (agent?.localRuntime) return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
+  if (agent?.localRuntime && !agent.configuration?.local_profile)
+    return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
 
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />

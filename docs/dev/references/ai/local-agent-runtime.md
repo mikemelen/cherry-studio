@@ -40,6 +40,8 @@ sources:
   - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
+  - src/main/ai/mcp/localAgentCapabilityBridge.ts
+  - src/main/ai/runtime/localAgentSkillMount.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
@@ -185,8 +187,18 @@ while retaining CLI installations and per-Agent skill choices.
   The native shell uses the SDK environment. Cherry requests Cursor Auto-review and passes
   the selected Agent or Plan mode with each turn. The optional browser MCP endpoint keeps its
   session-scoped lease. Recovery uses the SDK agent ID. [Cursor SDK documentation](https://cursor.com/docs/api/sdk/typescript)
-- For CLI-backed routes the CLI owns authentication, project settings, MCP and Skills. Local turns use
-  native resources and controls. Main rejects Cherry knowledge scopes for these turns.
+- For CLI-backed routes the CLI owns native authentication and project settings, while Cherry layers
+  per-Agent capabilities on top without mutating user CLI homes. Auto-created base local Agents keep
+  their deterministic preset IDs and `LocalAgentIcon` branding; user-created custom local-runtime
+  Agents (`configuration.local_profile: true`) use independent UUIDv4 identities, data directories,
+  and custom avatars while sharing the selected `agent_provider` via N:1 `agent_provider_binding`
+  rows. Both open `AgentEditDialog` with a read-only runtime pill and unified configuration for
+  `instructions`, `<agent_identity>` memory snapshots, reply language, non-mutating `env_vars`,
+  `disabledTools` (excluding computer use), knowledge bases, skills, MCP servers, channels, and
+  scheduled tasks. `LocalAgentMcpBridgeService` (`issueServerLease`) bridges enabled Cherry domain
+  MCP servers (omitting `gen_ui` on headless runs), user-attached `agent.mcps`, and a
+  `realpath`-contained `cherry_skills` server; Claude mounts Cherry skills via local SDK plugins and
+  Codex uses `CODEX_HOME` symlink overlays.
 - Native CLI login uses the shared stdio process capability. The desktop forwards
   device codes and login URLs. Each harness declares its account status command
   and output format.

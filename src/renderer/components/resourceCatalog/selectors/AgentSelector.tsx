@@ -111,7 +111,10 @@ export function AgentSelector(props: AgentSelectorProps) {
           id: agent.id,
           name: agent.name,
           description: getAgentDescriptionForDisplay(agent, t),
-          icon: agent.localRuntime ? <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} /> : undefined,
+          icon:
+            agent.localRuntime && !agent.configuration?.local_profile ? (
+              <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} />
+            ) : undefined,
           emoji: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           avatarSrc: agent.avatarSrc
         })),
