@@ -1002,9 +1002,9 @@ const AgentComposerInner = ({
   const serviceTier = activeServiceTierOverride?.value ?? canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
   const capabilities = agent ? AGENT_RUNTIME_CAPABILITIES[agent.type] : undefined
-  const supportsCherrySkills = capabilities?.skills !== false
-  const supportsCherryMcp = capabilities?.mcp !== false
-  const supportsKnowledgeBases = capabilities?.knowledgeBases !== false
+  const supportsCherrySkills = capabilities ? capabilities.skills : true
+  const supportsCherryMcp = capabilities ? capabilities.mcp : true
+  const supportsKnowledgeBases = capabilities ? capabilities.knowledgeBases : true
   const [selectedSkills, setSelectedSkills] = useState<LocalSkill[]>(() =>
     supportsCherrySkills ? getCachedSkillTokens(initialDraft.tokens).map(getSkillFromCachedToken) : []
   )

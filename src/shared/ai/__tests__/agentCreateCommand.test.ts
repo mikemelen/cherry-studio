@@ -108,4 +108,40 @@ describe('buildCreateAgentCommand', () => {
       configuration: { avatar: '🤖', permission_mode: 'acceptEdits' }
     })
   })
+
+  it('builds a custom local-runtime agent command with full shared capabilities and local_profile', () => {
+    const command = buildCreateAgentCommand({
+      ...values,
+      agentType: 'local',
+      modelId: null,
+      mcpServerIds: ['mcp-1'],
+      disabledTools: ['mcp__web-search__web_search'],
+      agentSettings: {
+        languageMode: 'custom',
+        languageCustom: 'English',
+        envVarsText: 'FOO=bar'
+      },
+      localRuntime: { providerId: 'prov-codex', presetId: 'codex', enabled: true }
+    })
+
+    expect(command).toEqual({
+      type: 'local',
+      name: 'Researcher',
+      model: null,
+      localRuntime: { providerId: 'prov-codex', presetId: 'codex', enabled: true },
+      description: 'Investigates a topic',
+      instructions: 'Use cited sources',
+      knowledgeBaseIds: ['kb-1'],
+      skillIds: ['skill-1'],
+      mcps: ['mcp-1'],
+      disabledTools: ['mcp__web-search__web_search'],
+      configuration: {
+        avatar: '🤖',
+        permission_mode: 'default',
+        local_profile: true,
+        language: 'English',
+        env_vars: { FOO: 'bar' }
+      }
+    })
+  })
 })

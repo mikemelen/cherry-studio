@@ -24,6 +24,7 @@ export {
   LocalRuntimeModelPickerCapabilitiesSchema,
   type LocalAgentPreset,
   type LocalAgentProtocol,
+  type LocalAgentSkillMountSpec,
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
@@ -34,6 +35,16 @@ export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntim
   return (
     !!runtime?.enabled && (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
   )
+}
+
+/** True for user-created Agent profiles backed by a shared local runtime provider. */
+export function isCustomLocalAgent(agent: Pick<AgentEntity, 'type' | 'configuration'> | null | undefined): boolean {
+  return agent?.type === 'local' && agent.configuration?.local_profile === true
+}
+
+/** True for the built-in singleton entry representing a local CLI/runtime itself. */
+export function isBaseLocalAgent(agent: Pick<AgentEntity, 'type' | 'configuration'> | null | undefined): boolean {
+  return agent?.type === 'local' && !isCustomLocalAgent(agent)
 }
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {

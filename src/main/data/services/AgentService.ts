@@ -403,8 +403,22 @@ export class AgentService {
       )
     }
     const configuration = applyAgentConfigurationPatch(undefined, req.configuration)
+    const isCustomLocal = req.type === 'local' && configuration?.local_profile === true
     if (req.type === 'local') {
-      if (
+      if (isCustomLocal) {
+        if (
+          !req.localRuntime?.providerId ||
+          req.planModel ||
+          req.smallModel ||
+          req.configuration?.scheduler_enabled ||
+          req.model !== null
+        ) {
+          throw DataApiErrorFactory.invalidOperation(
+            'create local agent',
+            'Custom local agents require a providerId and cannot bind generic models'
+          )
+        }
+      } else if (
         !req.localRuntime ||
         req.planModel ||
         req.smallModel ||
@@ -413,8 +427,9 @@ export class AgentService {
         req.mcps?.length ||
         req.knowledgeBaseIds?.length ||
         req.skillIds?.length
-      )
+      ) {
         throw DataApiErrorFactory.invalidOperation('create local agent', 'Local agents own their model and resources')
+      }
     } else if (!req.model || req.localRuntime)
       throw DataApiErrorFactory.invalidOperation('create agent', 'A provider model is required')
     const mcps = req.mcps ?? []
@@ -429,7 +444,7 @@ export class AgentService {
       type: req.type,
       name: req.name || 'New Agent',
       description: req.description,
-      instructions: req.type === 'local' ? '' : (req.instructions ?? ''),
+      instructions: req.instructions ?? '',
       model: req.model,
       planModel: req.planModel,
       smallModel: req.smallModel,
@@ -946,19 +961,24 @@ export class AgentService {
           let changedLocalEnabled: boolean | undefined
           let clearedLocalModelSessionIds: string[] = []
           if (current.type === 'local') {
+            const isCustomLocal = current.configuration?.local_profile === true
             if (
               updates.planModel ||
               updates.smallModel ||
               updates.configuration?.scheduler_enabled ||
               updates.model ||
-              updates.mcps?.length ||
-              updates.knowledgeBaseIds?.length ||
-              updates.skillUpdates?.length
-            )
+              (isCustomLocal &&
+                updates.configuration &&
+                Object.prototype.hasOwnProperty.call(updates.configuration, 'local_profile') &&
+                updates.configuration.local_profile !== true)
+            ) {
               throw DataApiErrorFactory.invalidOperation(
                 'update local agent',
-                'Local agents own their model and resources'
+                isCustomLocal
+                  ? 'Custom local agents cannot bind generic models or clear local_profile'
+                  : 'Local agents own their model and resources'
               )
+            }
             if (updatesLocalBinding) {
               const previous = agentProviderService.getProjectionsTx(tx, [id]).get(id)
               const next = agentProviderService.setBindingTx(

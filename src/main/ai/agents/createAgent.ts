@@ -13,9 +13,10 @@ const logger = loggerService.withContext('CreateAgent')
 
 export async function createAgent(request: CreateAgentCommand) {
   const { avatarImage, ...data } = request
-  const presetId = request.type === 'local' ? request.localRuntime?.presetId : undefined
+  const isCustomLocal = request.type === 'local' && request.configuration?.local_profile === true
+  const presetId = request.type === 'local' && !isCustomLocal ? request.localRuntime?.presetId : undefined
   const agentId = presetId ? uuidv5(`cherry-local-agent:${presetId}`, uuidv5.URL) : uuidv4()
-  if (request.type === 'local') {
+  if (request.type === 'local' && !isCustomLocal) {
     if (presetId && agentService.getLifecycleState(agentId) === 'trashed') agentService.restoreAgent(agentId)
     const existing = presetId ? agentService.getAgent(agentId) : null
     const prepared = request.localRuntime && protectLocalAgentEnvironment(request.localRuntime, existing?.id)
@@ -27,17 +28,21 @@ export async function createAgent(request: CreateAgentCommand) {
       { localAccount: account, encryptedLocalEnv: encryptedEnv }
     )!
   }
+  const createData =
+    isCustomLocal && request.localRuntime
+      ? { ...data, localRuntime: protectLocalAgentEnvironment(request.localRuntime, undefined) }
+      : data
   const agentsDataRoot = application.getPath('feature.agents.data')
   await createAgentDataDirectory(agentsDataRoot, agentId)
 
   try {
     const agent = avatarImage
       ? await withCreatedImageEntry(avatarImage, 'delete_when_unreferenced', (fileId) =>
-          agentService.createAgentWithId(agentId, data, fileId)
+          agentService.createAgentWithId(agentId, createData, fileId)
         )
-      : agentService.createAgentWithId(agentId, data)
+      : agentService.createAgentWithId(agentId, createData)
     // Adapters start only once the Agent and its channels are committed.
-    if (data.channels?.length) {
+    if (createData.channels?.length) {
       try {
         application.get('ChannelManager').reconcileAgent(agent.id)
       } catch (error) {

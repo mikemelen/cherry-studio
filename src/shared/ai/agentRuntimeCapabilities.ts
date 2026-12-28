@@ -2,7 +2,7 @@ import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/commands'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
-import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { AgentType } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
@@ -65,9 +65,9 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Local agents',
     permissionModes: [],
     modelTiers: false,
-    knowledgeBases: false,
-    mcp: false,
-    skills: false,
+    knowledgeBases: true,
+    mcp: true,
+    skills: true,
     claudeRegistryTools: false,
     slashCommands: [],
     createDefaults: { permissionMode: 'default' },
@@ -114,6 +114,25 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     transport: 'pi-agent'
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
+
+export const CUSTOM_LOCAL_AGENT_CAPABILITIES: AgentRuntimeCapabilities = {
+  ...AGENT_RUNTIME_CAPABILITIES.local,
+  knowledgeBases: true,
+  mcp: true,
+  skills: true
+}
+
+/** Resolve runtime capabilities, distinguishing custom local-runtime Agent profiles from base local entries. */
+export function resolveAgentRuntimeCapabilities(target: {
+  type: AgentType
+  configuration?: AgentEntity['configuration']
+  isCustomLocal?: boolean
+}): AgentRuntimeCapabilities {
+  if (target.type === 'local' && (target.isCustomLocal === true || target.configuration?.local_profile === true)) {
+    return CUSTOM_LOCAL_AGENT_CAPABILITIES
+  }
+  return AGENT_RUNTIME_CAPABILITIES[target.type]
+}
 
 export function isAgentModelSelectable(agentType: AgentType | undefined, model: Model, provider?: Provider): boolean {
   const compatible = agentType ? AGENT_RUNTIME_CAPABILITIES[agentType].isModelCompatible : undefined

@@ -96,4 +96,25 @@ describe('createAgent', () => {
       expect(removeAgentDataDirectory).not.toHaveBeenCalled()
     })
   })
+
+  it('creates custom local-runtime agents with a fresh UUID and data directory', async () => {
+    const localRequest = {
+      type: 'local' as const,
+      name: 'Codex Reviewer',
+      model: null,
+      instructions: 'Review PRs carefully',
+      skillIds: ['skill-1'],
+      mcps: ['mcp-1'],
+      localRuntime: { providerId: 'provider-codex', presetId: 'codex' as const, enabled: true },
+      configuration: { avatar: '🤖', local_profile: true }
+    }
+
+    await expect(createAgent(localRequest)).resolves.toMatchObject({
+      id: '11111111-1111-4111-8111-111111111111',
+      type: 'local',
+      name: 'Codex Reviewer'
+    })
+    expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111')
+    expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', localRequest)
+  })
 })

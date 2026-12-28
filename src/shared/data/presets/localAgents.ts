@@ -71,8 +71,18 @@ type LocalAgentSkillCommands =
   | { source: 'acp' | 'cli' | 'sdk' | 'workspace'; invocation: 'slash' | 'namespaced' | 'skill-tool' }
   | { source: 'unavailable' | 'retired'; reason: string }
 
+export type LocalAgentSkillMountSpec =
+  | { kind: 'claude-plugin' }
+  | {
+      kind: 'home-overlay'
+      envVar: string
+      defaultHomeSegments: readonly string[]
+      skillsSubdir: string
+    }
+
 export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands
+  skillMount?: LocalAgentSkillMountSpec
   compactionSummary: CompactionSummaryCapability
   promptSuggestion: PromptSuggestionCapability
   supportsSessionRestoreCheck?: boolean
@@ -95,6 +105,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...claudeCli,
     compactionSummary: 'available',
     skillCommands: { source: 'sdk', invocation: 'slash' },
+    skillMount: { kind: 'claude-plugin' },
     promptSuggestion: { source: 'sdk' },
     supportsSessionRestoreCheck: false
   },
@@ -102,6 +113,12 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...codexCli,
     compactionSummary: 'unavailable',
     skillCommands: { source: 'sdk', invocation: 'slash' },
+    skillMount: {
+      kind: 'home-overlay',
+      envVar: 'CODEX_HOME',
+      defaultHomeSegments: ['.codex'],
+      skillsSubdir: 'skills'
+    },
     promptSuggestion: {
       source: 'unavailable',
       reason: 'Codex App Server exposes no native prompt suggestion protocol'

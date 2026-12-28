@@ -130,13 +130,19 @@ class AgentProviderService {
     }
     const env = { ...(fields.env ?? current?.env) }
     for (const key of clearEnvironment ?? []) delete env[key]
-    const previousModel =
-      existing && selected?.id === existing.provider.id ? localAgentModelConfig(existing.binding.model) : {}
+    const templateBinding = existing
+      ? selected?.id === existing.provider.id
+        ? existing.binding
+        : undefined
+      : selected
+        ? tx.select().from(bindings).where(eq(bindings.providerId, selected.id)).get()
+        : undefined
+    const previousModel = templateBinding ? localAgentModelConfig(templateBinding.model) : {}
     const validation = StoredLocalAgentConfigurationSchema.safeParse({
       presetId: current?.presetId,
       executableOverride: current?.executableOverride,
       ...previousModel,
-      browserControl: existing?.binding.browserControl ?? undefined,
+      browserControl: existing?.binding.browserControl ?? templateBinding?.browserControl ?? undefined,
       ...fields,
       args: fields.args ?? current?.args ?? [],
       enabled: fields.enabled ?? existing?.binding.enabled ?? false,
